@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lumen Drift</title>
+<meta name="claude:search" content="Lumen Drift is a 25-level light-beam mirror puzzle game. Tap mirrors to rotate them and steer a laser into every crystal target. Works on phones, tablets and laptops in portrait and landscape.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);background:#090720;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#090720;color:#e9e6ff;font-family:"Outfit",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#hud{position:fixed;left:0;right:0;top:env(safe-area-inset-top,0px);display:flex;justify-content:space-between;align-items:center;padding:10px 12px;gap:8px;pointer-events:none;z-index:2}
+#hud .btn{pointer-events:auto}
+#info{font-size:13px;line-height:1.35;text-align:center;text-shadow:0 0 8px #000;font-variant-numeric:tabular-nums;pointer-events:none}
+#info b{font-size:15px;letter-spacing:.5px}
+.btn{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);color:#fff;border-radius:12px;padding:10px 14px;font:600 14px inherit;font-family:inherit;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);white-space:nowrap}
+.btn:focus-visible,#levels button:focus-visible{outline:2px solid #2de2e6;outline-offset:3px}
+.btn:active{transform:scale(.96)}
+.btn.primary{background:linear-gradient(120deg,#ffb347,#ff7ad9 55%,#7c5cff);border:none;color:#140a28;font-weight:700}
+.overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,4,22,.8);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:18px;z-index:5}
+.overlay.on{display:flex}
+.card{max-width:520px;width:100%;max-height:100%;overflow:auto;background:rgba(18,15,44,.94);border:1px solid rgba(255,255,255,.14);border-radius:22px;padding:24px 22px;text-align:center;box-shadow:0 0 70px rgba(124,92,255,.3)}
+h1{margin:6px 0 8px;font-size:clamp(30px,7vw,46px);font-weight:800;letter-spacing:2px;color:#ffe6a8;text-shadow:0 0 22px rgba(255,179,71,.55)}
+h2{margin:6px 0;font-size:clamp(22px,5vw,30px);font-weight:700;color:#fff}
+p{opacity:.78;line-height:1.55;margin:8px 0;font-size:15px}
+#levels{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:14px 0}
+#levels button{aspect-ratio:1;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.05);color:#fff;font:700 16px inherit;font-family:inherit;cursor:pointer}
+#levels button:disabled{opacity:.28;cursor:default}
+#levels button.done{border-color:#ffb347;box-shadow:inset 0 0 14px rgba(255,179,71,.25)}
+.stars{font-size:32px;letter-spacing:8px;color:#ffd166;text-shadow:0 0 16px #ffb347;margin:10px 0}
+.row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Lumen Drift game board"></canvas>
+
+<div id="hud">
+  <button class="btn" id="menuBtn">Levels</button>
+  <div id="info"></div>
+  <button class="btn" id="resetBtn">Reset</button>
+</div>
+
+<div class="overlay on" id="title" role="dialog" aria-labelledby="tt">
+  <div class="card">
+    <h1 id="tt">LUMEN DRIFT</h1>
+    <p>Bend the light. Wake every crystal.</p>
+    <p>Tap a mirror to rotate it and steer the beam through each glowing target. Twenty-five levels across five worlds.</p>
+    <div class="row"><button class="btn primary" id="playBtn">Play</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="menu" role="dialog" aria-labelledby="mt">
+  <div class="card">
+    <h2 id="mt">Choose a level</h2>
+    <p id="progTxt"></p>
+    <div id="levels"></div>
+    <div class="row"><button class="btn" id="closeMenu">Close</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="win" role="dialog" aria-labelledby="wt">
+  <div class="card">
+    <h2 id="wt">Crystals awakened</h2>
+    <div class="stars" id="stars"></div>
+    <p id="winTxt"></p>
+    <div class="row">
+      <button class="btn" id="replayBtn">Replay</button>
+      <button class="btn primary" id="nextBtn">Next level</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+const N = 25;
+const WORLDS = [
+  {n:'Dawn Prism', a:'#ff8a5c', b:'#ffd166'},
+  {n:'Violet Reach', a:'#9b5cff', b:'#ff7ad9'},
+  {n:'Ember Canyon', a:'#ff4d6d', b:'#ffb347'},
+  {n:'Glacier Lens', a:'#2de2e6', b:'#9fe8ff'},
+  {n:'Nebula Core', a:'#7c5cff', b:'#2de2e6'}
+];
+const DX = [1,0,-1,0], DY = [0,1,0,-1];     // right, down, left, up
+const M1 = [3,2,1,0], M2 = [1,0,3,2];       // '/' and '\' reflection tables
+const inb = (x,y,c,r) => x>=0 && y>=0 && x<c && y<r;
+
+const store = {
+  get(k,d){ try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch(e){ return d; } },
+  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+};
+let unlocked = store.get('ld_unlocked', 1);
+let ratings = store.get('ld_ratings', {});
+
+function rng(s){
+  return () => { s |= 0; s = s + 0x6D2B79F5 | 0;
+    let t = Math.imul(s ^ s >>> 15, 1 | s);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+// Deterministic level generator: a random self-avoiding beam path with
+// mirror turns is carved first, so every level is solvable by construction.
+function genLevel(i){
+  const R = rng(7000 + i * 7919);
+  const size = 5 + Math.floor(i / 5), cols = size, rows = size;
+  const want = Math.min(5, 1 + Math.floor(i / 6));
+  const turnP = .35 + .02 * (i % 5), maxT = Math.max(2, Math.round(size * .8));
+  for (let att = 0; att < 20000; att++){
+    const g = Array.from({length:rows}, () => Array(cols).fill(null));
+    const side = Math.floor(R() * 4);
+    let sx, sy;
+    if (side === 0){ sx = 0; sy = Math.floor(R()*rows); }
+    else if (side === 1){ sx = cols-1; sy = Math.floor(R()*rows); }
+    else if (side === 2){ sy = 0; sx = Math.floor(R()*cols); }
+    else { sy = rows-1; sx = Math.floor(R()*cols); }
+    const sd = [0,2,1,3][side];
+    g[sy][sx] = {t:'S'};
+    const occ = (x,y) => inb(x,y,cols,rows) && g[y][x];
+    let cx = sx, cy = sy, cd = sd, turns = 0, ok = false, n = 0;
+    const cells = [];
+    while (n++ < cols*rows){
+      const nx = cx + DX[cd], ny = cy + DY[cd];
+      if (!inb(nx,ny,cols,rows)){ ok = true; break; }
+      if (g[ny][nx]) break;
+      const opts = [];
+      if (!occ(nx+DX[cd], ny+DY[cd])) opts.push({d:cd, turn:false});
+      if (turns < maxT) for (const p of [(cd+1)%4, (cd+3)%4])
+        if (!occ(nx+DX[p], ny+DY[p])) opts.push({d:p, turn:true});
+      if (!opts.length) break;
+      const straight = opts.find(o => !o.turn), tr = opts.filter(o => o.turn);
+      const c = (tr.length && (!straight || R() < turnP)) ? tr[Math.floor(R()*tr.length)] : straight;
+      if (c.turn){ g[ny][nx] = {t:'m', sol: M1[cd] === c.d ? '/' : '\\', cur:'/', ang:0}; turns++; }
+      else g[ny][nx] = {t:'p'};
+      cells.push([nx,ny]);
+      cx = nx; cy = ny; cd = c.d;
+    }
+    if (!ok || cells.length < size + 2) continue;
+    const plain = cells.filter(([x,y]) => g[y][x].t === 'p');
+    if (plain.length < want) continue;
+    for (let k = 0; k < want; k++){
+      const j = k + Math.floor(R() * (plain.length - k));
+      [plain[k], plain[j]] = [plain[j], plain[k]];
+      g[plain[k][1]][plain[k][0]].tg = true;
+    }
+    const wallP = .08 + .004 * i, decoyP = i >= 6 ? .06 : 0;
+    for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++){
+      if (g[y][x]) continue;
+      const q = R();
+      g[y][x] = q < wallP ? {t:'#'} : q < wallP + decoyP ? {t:'f', ang: R() < .5 ? -Math.PI/4 : Math.PI/4} : {t:'.'};
+    }
+    const mv = [];
+    for (const row of g) for (const c of row) if (c.t === 'm') mv.push(c);
+    if (!mv.length) continue;
+    for (const c of mv){
+      const correct = c.sol;
+      c.cur = R() < .75 ? (correct === '/' ? '\\' : '/') : (R() < .5 ? '/' : '\\');
+      c.ang = c.cur === '/' ? -Math.PI/4 : Math.PI/4;
+    }
+    const par = mv.filter(c => c.cur !== c.sol).length;
+    if (!par) continue;
+    const lv = {cols, rows, g, sx, sy, sd, mv, want, par};
+    if (trace(lv).n === want) continue;
+    return lv;
+  }
+  return null;
+}
+
+function trace(lv){
+  const pts = [[lv.sx, lv.sy]], lit = new Set();
+  let x = lv.sx, y = lv.sy, d = lv.sd, n = 0;
+  while (n++ < 400){
+    const nx = x + DX[d], ny = y + DY[d];
+    if (!inb(nx,ny,lv.cols,lv.rows)) break;
+    const c = lv.g[ny][nx];
+    if (c.t === '#') break;
+    if (c.t === 'm') d = c.cur === '/' ? M1[d] : M2[d];
+    else if (c.t === 'f') d = c.ang < 0 ? M1[d] : M2[d];
+    x = nx; y = ny;
+    pts.push([x,y]);
+    if (c.tg) lit.add(y*lv.cols + x);
+  }
+  return {pts, lit, n: lit.size, d};
+}
+
+let L = 0, lv = null, tr = null, moves = 0, won = false, winT = 0, winShown = false;
+let T = 0, last = performance.now(), cell = 40, bx = 0, by = 0, W = 0, H = 0, DPR = 1;
+let parts = [];
+const stars = Array.from({length:90}, () => ({x:Math.random(), y:Math.random(), r:Math.random()*1.6+.4, f:Math.random()*2+.5, p:Math.random()*6}));
+
+let AC = null;
+function beep(f = 520, d = .06){
+  try {
+    AC = AC || new (window.AudioContext || window.webkitAudioContext)();
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.frequency.value = f;
+    g.gain.setValueAtTime(.07, AC.currentTime);
+    g.gain.exponentialRampToValueAtTime(.0001, AC.currentTime + d);
+    o.connect(g).connect(AC.destination); o.start(); o.stop(AC.currentTime + d);
+  } catch(e){}
+}
+
+function layout(){
+  W = innerWidth; H = innerHeight; DPR = Math.min(2, devicePixelRatio || 1);
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  if (!lv) return;
+  const landscape = W > H;
+  const top = landscape ? 58 : 74, bot = 36, pad = landscape ? 20 : 14;
+  const aw = W - pad*2, ah = H - top - bot;
+  cell = Math.max(16, Math.floor(Math.min(aw / lv.cols, ah / lv.rows)));
+  bx = (W - cell*lv.cols) / 2;
+  by = top + (ah - cell*lv.rows) / 2;
+}
+addEventListener('resize', layout);
+addEventListener('orientationchange', () => setTimeout(layout, 200));
+
+function loadLevel(i){
+  L = i; lv = genLevel(i); moves = 0; won = false; winShown = false; parts = [];
+  tr = trace(lv);
+  $('win').classList.remove('on');
+  layout(); updateHud();
+}
+
+function updateHud(){
+  const w = WORLDS[Math.floor(L/5)];
+  $('info').innerHTML = `<b>Level ${L+1}</b> · ${w.n}<br>Moves ${moves} · Par ${lv.par}`;
+}
+
+function winGame(){
+  won = true; winT = performance.now();
+  const r = moves <= lv.par ? 3 : moves <= lv.par + 2 ? 2 : 1;
+  ratings[L] = Math.max(ratings[L] || 0, r);
+  unlocked = Math.max(unlocked, Math.min(N, L + 2));
+  store.set('ld_ratings', ratings); store.set('ld_unlocked', unlocked);
+  const w = WORLDS[Math.floor(L/5)];
+  for (const k of tr.lit){
+    const x = k % lv.cols, y = Math.floor(k / lv.cols);
+    const px = bx + (x+.5)*cell, py = by + (y+.5)*cell;
+    for (let j = 0; j < 26; j++){
+      const a = Math.random()*Math.PI*2, s = cell*(2+Math.random()*5);
+      parts.push({x:px, y:py, vx:Math.cos(a)*s, vy:Math.sin(a)*s, l:1, c:j%2 ? w.b : '#fff'});
+    }
+  }
+  $('stars').textContent = '★'.repeat(r) + '☆'.repeat(3 - r);
+  $('winTxt').textContent = `Solved in ${moves} ${moves === 1 ? 'move' : 'moves'}. Par is ${lv.par}.`;
+  $('nextBtn').textContent = L + 1 < N ? 'Next level' : 'Level menu';
+  beep(880, .18);
+}
+
+function rr(x,y,w,h,r){
+  ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath();
+}
+
+function mirror(px, py, ang, col, glow){
+  ctx.save();
+  ctx.translate(px + cell/2, py + cell/2); ctx.rotate(ang);
+  ctx.strokeStyle = col; ctx.lineWidth = cell*.1; ctx.lineCap = 'round';
+  ctx.shadowColor = col; ctx.shadowBlur = glow ? cell*.45 : 0;
+  ctx.beginPath(); ctx.moveTo(-cell*.38, 0); ctx.lineTo(cell*.38, 0); ctx.stroke();
+  ctx.restore();
+}
+
+function paint(dt){
+  const w = WORLDS[Math.floor(L/5)];
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#090720'); bg.addColorStop(1, '#1b0c30');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  for (const s of stars){
+    ctx.globalAlpha = .25 + .45 * Math.sin(T*s.f + s.p) ** 2;
+    ctx.fillStyle = '#fff'; ctx.fillRect(s.x*W, s.y*H, s.r, s.r);
+  }
+  ctx.globalAlpha = 1;
+  if (!lv) return;
+
+  const onKeys = new Set(tr.pts.map(([x,y]) => y*lv.cols + x));
+  for (let y = 0; y < lv.rows; y++) for (let x = 0; x < lv.cols; x++){
+    const c = lv.g[y][x], k = y*lv.cols + x;
+    const px = bx + x*cell, py = by + y*cell, cx = px + cell/2, cy = py + cell/2;
+    rr(px+2, py+2, cell-4, cell-4, cell*.18);
+    ctx.fillStyle = 'rgba(255,255,255,.035)'; ctx.fill();
+
+    if (c.t === '#'){
+      rr(px+cell*.12, py+cell*.12, cell*.76, cell*.76, cell*.14);
+      ctx.fillStyle = w.a; ctx.globalAlpha = .22; ctx.fill();
+      ctx.globalAlpha = .7; ctx.strokeStyle = w.a; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    if (c.t === 'f') mirror(px, py, c.ang, 'rgba(207,216,255,.55)', false);
+    if (c.t === 'm'){
+      const lit = onKeys.has(k);
+      mirror(px, py, c.ang, lit ? w.b : '#6d6a8a', lit);
+      ctx.beginPath(); ctx.arc(cx, cy, cell*.07, 0, 7);
+      ctx.fillStyle = lit ? '#fff' : '#9d9ab8'; ctx.fill();
+    }
+    if (c.tg){
+      const lit = tr.lit.has(k), pulse = lit ? 1 + .12*Math.sin(T*6) : 1;
+      ctx.beginPath(); ctx.arc(cx, cy, cell*.24*pulse, 0, 7);
+      ctx.strokeStyle = lit ? '#fff' : w.b; ctx.globalAlpha = lit ? 1 : .5;
+      ctx.lineWidth = cell*.07; ctx.shadowColor = w.b; ctx.shadowBlur = lit ? cell*.5 : 0;
+      ctx.stroke(); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+      if (lit){ ctx.beginPath(); ctx.arc(cx, cy, cell*.12, 0, 7); ctx.fillStyle = w.b; ctx.fill(); }
+    }
+    if (c.t === 'S'){
+      const pr = cell*(.2 + .03*Math.sin(T*5));
+      ctx.beginPath(); ctx.arc(cx, cy, pr, 0, 7);
+      ctx.fillStyle = w.b; ctx.shadowColor = w.b; ctx.shadowBlur = cell*.6;
+      ctx.fill(); ctx.shadowBlur = 0;
+    }
+  }
+
+  // beam
+  const P = tr.pts.map(([x,y]) => [bx + (x+.5)*cell, by + (y+.5)*cell]);
+  const [ex, ey] = P[P.length-1];
+  P.push([ex + DX[tr.d]*cell*.5, ey + DY[tr.d]*cell*.5]);
+  ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const path = () => { ctx.beginPath(); P.forEach(([x,y], i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y)); };
+  path(); ctx.strokeStyle = w.a; ctx.globalAlpha = .35; ctx.lineWidth = cell*.45; ctx.stroke();
+  path(); ctx.strokeStyle = w.b; ctx.globalAlpha = .9; ctx.lineWidth = cell*.12; ctx.stroke();
+  ctx.setLineDash([cell*.3, cell*.25]); ctx.lineDashOffset = -T*cell*3;
+  path(); ctx.strokeStyle = '#fff'; ctx.globalAlpha = 1; ctx.lineWidth = cell*.05; ctx.stroke();
+  ctx.restore();
+
+  // particles
+  for (const p of parts){
+    p.x += p.vx*dt; p.y += p.vy*dt; p.vx *= .96; p.vy *= .96; p.l -= dt*1.1;
+    if (p.l <= 0) continue;
+    ctx.globalAlpha = Math.max(0, p.l);
+    ctx.beginPath(); ctx.arc(p.x, p.y, cell*.07*p.l + 1, 0, 7);
+    ctx.fillStyle = p.c; ctx.fill();
+  }
+  parts = parts.filter(p => p.l > 0);
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = 'rgba(233,230,255,.5)';
+  ctx.font = `500 ${landscape() ? 12 : 13}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('Tap mirrors to rotate · light every crystal', W/2, H - 14);
+}
+const landscape = () => W > H;
+
+let shownAt = 0;
+function frame(now){
+  const dt = Math.min(.05, (now - last)/1000); last = now; T += dt;
+  if (lv) for (const c of lv.mv){
+    const target = c.cur === '/' ? -Math.PI/4 : Math.PI/4;
+    c.ang += (target - c.ang) * Math.min(1, dt*14);
+  }
+  if (won && !winShown && now - winT > 900){ winShown = true; $('win').classList.add('on'); }
+  paint(dt);
+  requestAnimationFrame(frame);
+}
+
+cv.addEventListener('pointerdown', e => {
+  if (!lv || won) return;
+  const x = Math.floor((e.clientX - bx) / cell), y = Math.floor((e.clientY - by) / cell);
+  if (x < 0 || y < 0 || x >= lv.cols || y >= lv.rows) return;
+  const c = lv.g[y][x];
+  if (c.t !== 'm') return;
+  c.cur = c.cur === '/' ? '\\' : '/';
+  moves++;
+  tr = trace(lv);
+  beep(500 + Math.random()*140, .05);
+  updateHud();
+  if (tr.n === lv.want) winGame();
+});
+
+function openMenu(){
+  const box = $('levels'); box.innerHTML = '';
+  for (let i = 0; i < N; i++){
+    const b = document.createElement('button');
+    b.textContent = i + 1;
+    b.disabled = i >= unlocked;
+    if (ratings[i]) b.classList.add('done');
+    b.setAttribute('aria-label', `Level ${i+1}`);
+    b.onclick = () => { $('menu').classList.remove('on'); $('title').classList.remove('on'); loadLevel(i); };
+    box.appendChild(b);
+  }
+  const done = Object.keys(ratings).length;
+  $('progTxt').textContent = `${done} of ${N} crystals awakened · ${WORLDS.map(w => w.n).join(' · ')}`;
+  $('menu').classList.add('on');
+}
+
+$('playBtn').onclick = () => { $('title').classList.remove('on'); loadLevel(Math.min(unlocked, N) - 1); };
+$('menuBtn').onclick = openMenu;
+$('closeMenu').onclick = () => $('menu').classList.remove('on');
+$('resetBtn').onclick = () => { if (lv) loadLevel(L); };
+$('replayBtn').onclick = () => loadLevel(L);
+$('nextBtn').onclick = () => {
+  if (L + 1 < N){ loadLevel(L + 1); }
+  else { $('win').classList.remove('on'); openMenu(); }
+};
+
+layout();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
